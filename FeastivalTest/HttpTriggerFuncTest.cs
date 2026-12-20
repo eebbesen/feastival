@@ -23,11 +23,11 @@ public class HttpTriggerFuncTest
     public HttpTriggerFuncTest()
     {
         _loggerMock = new Mock<ILogger<HttpTriggerFunc>>();
-        _httpTriggerFunc = new HttpTriggerFunc(_loggerMock.Object);
+        _httpTriggerFunc = CreateFunc(new DateTimeOffset(2026, 6, 15, 17, 0, 0, TimeSpan.Zero));
         _getJsonFilePathMethod = typeof(HttpTriggerFunc).GetMethod("GetJsonFilePath",
-                BindingFlags.NonPublic | BindingFlags.Static);
+                BindingFlags.NonPublic | BindingFlags.Static, [typeof(string)]);
         _getDataMethod = typeof(HttpTriggerFunc).GetMethod("GetData",
-                BindingFlags.NonPublic | BindingFlags.Instance);
+                BindingFlags.NonPublic | BindingFlags.Instance, [typeof(string)]);
         _buildResultMethod = typeof(HttpTriggerFunc).GetMethod("BuildResult",
                 BindingFlags.NonPublic | BindingFlags.Instance);
 
@@ -35,6 +35,20 @@ public class HttpTriggerFuncTest
         mockFunctionDefinition.Setup(fd => fd.PathToAssembly).Returns(basePath);
         mockContext = new Mock<FunctionContext>();
         mockContext.Setup(fc => fc.FunctionDefinition).Returns(mockFunctionDefinition.Object);
+    }
+
+    private HttpTriggerFunc CreateFunc(DateTimeOffset utcNow) =>
+        new(_loggerMock.Object, new FixedTimeProvider(utcNow));
+
+    private Dictionary<string, List<string>> RunRangeAt(DateTimeOffset utcNow, string startDate, string endDate)
+    {
+        var mockReq = new Mock<HttpRequest>();
+        mockReq.Setup(req => req.Query["startDate"]).Returns(startDate);
+        mockReq.Setup(req => req.Query["endDate"]).Returns(endDate);
+
+        var result = (OkObjectResult)CreateFunc(utcNow).RunRange(mockReq.Object, mockContext.Object);
+
+        return (Dictionary<string, List<string>>)result.Value!;
     }
 
     [Fact]
@@ -54,9 +68,16 @@ public class HttpTriggerFuncTest
         string expectedPath = Path.Combine(devPath, "data", "2026.json");
         Environment.SetEnvironmentVariable("AzureWebJobsScriptRoot", devPath);
 
-        string result = (string)_getJsonFilePathMethod!.Invoke(null, [basePath])!;
+        try
+        {
+            string result = (string)_getJsonFilePathMethod!.Invoke(null, [basePath])!;
 
-        Assert.Equal(expectedPath, result);
+            Assert.Equal(expectedPath, result);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AzureWebJobsScriptRoot", null);
+        }
     }
 
     [Fact]
@@ -286,5 +307,101 @@ public class HttpTriggerFuncTest
 
         Assert.Equal(HttpTriggerFunc.END_DATE_MESSAGE,
             ((BadRequestObjectResult)result).Value!.ToString());
+    }
+
+    [Fact]
+    public void RunRange_ShouldWrapIntoNextYearWhenEndDateIsBeforeStartDate()
+    {
+        // 2025-12-30 in Central time; both 2025 and 2026 data files exist
+        var data = RunRangeAt(new DateTimeOffset(2025, 12, 30, 18, 0, 0, TimeSpan.Zero), "12-30", "01-01");
+
+        Assert.Equal(["2025-12-30", "2025-12-31", "2026-01-01"], data.Keys);
+        Assert.NotEmpty(data["2026-01-01"]);
+    }
+
+    [Fact]
+    public void RunRange_ShouldNotDuplicateDaysWhenLoadingTwoYears()
+    {
+        var data = RunRangeAt(new DateTimeOffset(2025, 12, 30, 18, 0, 0, TimeSpan.Zero), "12-31", "01-01");
+        var expected2026 = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(expectedJson)!;
+
+        Assert.Equal([.. expected2026["2026-01-01"].OrderBy(v => v)], data["2026-01-01"]);
+    }
+
+    [Fact]
+    public void RunRange_ShouldReturnEmptyDaysWhenNextYearHasNoData()
+    {
+        // There is no 2027.json, so days in 2027 come back empty
+        var data = RunRangeAt(new DateTimeOffset(2026, 12, 30, 18, 0, 0, TimeSpan.Zero), "12-30", "01-02");
+
+        Assert.Equal(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"], data.Keys);
+        Assert.NotEmpty(data["2026-12-30"]);
+        Assert.Empty(data["2027-01-01"]);
+        Assert.Empty(data["2027-01-02"]);
+    }
+
+    [Fact]
+    public void RunRange_ShouldUseCentralTimeYear()
+    {
+        // 2026-01-01 03:00 UTC is still 2025-12-31 in Central time
+        var data = RunRangeAt(new DateTimeOffset(2026, 1, 1, 3, 0, 0, TimeSpan.Zero), "12-31", "01-01");
+
+        Assert.Equal(["2025-12-31", "2026-01-01"], data.Keys);
+    }
+
+    [Fact]
+    public void RunRange_ShouldReturnSameYearRangeUnchanged()
+    {
+        var data = RunRangeAt(new DateTimeOffset(2026, 6, 15, 17, 0, 0, TimeSpan.Zero), "04-15", "04-16");
+
+        Assert.Equal(["2026-04-15", "2026-04-16"], data.Keys);
+    }
+
+    [Fact]
+    public void RunRange_ShouldReturnErrorWhenRangeIsTooLong()
+    {
+        // 02-29 doesn't exist in 2027, so the end date lands on 2028-02-29: 416 days
+        var mockReq = new Mock<HttpRequest>();
+        mockReq.Setup(req => req.Query["startDate"]).Returns("01-10");
+        mockReq.Setup(req => req.Query["endDate"]).Returns("02-29");
+
+        var result = CreateFunc(new DateTimeOffset(2027, 6, 1, 17, 0, 0, TimeSpan.Zero))
+            .RunRange(mockReq.Object, mockContext.Object);
+
+        Assert.Equal(400, ((BadRequestObjectResult)result).StatusCode);
+        Assert.Equal(Helper.RANGE_TOO_LONG_MESSAGE, ((BadRequestObjectResult)result).Value!.ToString());
+    }
+
+    [Fact]
+    public void RunRange_ShouldReturnStartDateMessageWhenStartDateIsInvalid()
+    {
+        var mockReq = new Mock<HttpRequest>();
+        mockReq.Setup(req => req.Query["startDate"]).Returns("02-31");
+        mockReq.Setup(req => req.Query["endDate"]).Returns("03-03");
+
+        var result = _httpTriggerFunc.RunRange(mockReq.Object, mockContext.Object);
+
+        Assert.Equal(HttpTriggerFunc.START_DATE_MESSAGE, ((BadRequestObjectResult)result).Value!.ToString());
+    }
+
+    [Fact]
+    public void RunRange_ShouldReturnEndDateMessageWhenEndDateIsInvalid()
+    {
+        var mockReq = new Mock<HttpRequest>();
+        mockReq.Setup(req => req.Query["startDate"]).Returns("02-28");
+        mockReq.Setup(req => req.Query["endDate"]).Returns("13-01");
+
+        var result = _httpTriggerFunc.RunRange(mockReq.Object, mockContext.Object);
+
+        Assert.Equal(HttpTriggerFunc.END_DATE_MESSAGE, ((BadRequestObjectResult)result).Value!.ToString());
+    }
+
+    [Fact]
+    public void BuildResult_Range_ShouldReturnBadRequestWhenStartYearHasNoData()
+    {
+        var result = (IActionResult)_buildResultMethod!.Invoke(_httpTriggerFunc,
+            [basePath, "RANGE", "2030-01-01", "2030-01-02"])!;
+
+        Assert.IsType<BadRequestObjectResult>(result);
     }
 }

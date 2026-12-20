@@ -12,4 +12,7 @@ builder.Services
     .AddApplicationInsightsTelemetryWorkerService()
     .ConfigureFunctionsApplicationInsights();
 
+// Lets tests control "today"; HttpTriggerFunc converts it to Central time
+builder.Services.AddSingleton(TimeProvider.System);
+
 builder.Build().Run();

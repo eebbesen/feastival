@@ -39,6 +39,54 @@ public class HelperTest
     }
 
     [Fact]
+    public void FilterRange_AcrossNewYear_ShouldReturnEmptyDaysForMissingYear()
+    {
+        var result = Helper.FilterRange(data, "2025-12-31", "2026-01-01");
+
+        Assert.Equal(["2025-12-31", "2026-01-01"], result.Keys);
+        Assert.NotEmpty(result["2025-12-31"]);
+        Assert.Empty(result["2026-01-01"]);
+    }
+
+    [Fact]
+    public void FilterRange_ShouldMatchOnFullDateNotJustMonthAndDay()
+    {
+        var twoYears = new Dictionary<string, List<string>>
+        {
+            ["2025-01-01"] = ["Old Day"],
+            ["2026-01-01"] = ["New Day B", "New Day A"]
+        };
+
+        var result = Helper.FilterRange(twoYears, "2026-01-01", "2026-01-01");
+
+        Assert.Equal(["New Day A", "New Day B"], result["2026-01-01"]);
+    }
+
+    [Fact]
+    public void FilterRange_ShouldAllowExactly366Days()
+    {
+        var result = Helper.FilterRange(data, "2028-01-01", "2028-12-31");
+
+        Assert.Equal(Helper.MAX_RANGE_DAYS, result.Count);
+    }
+
+    [Fact]
+    public void FilterRange_ShouldRejectRangesOver366Days()
+    {
+        var ex = Assert.Throws<ArgumentException>(() => Helper.FilterRange(data, "2025-01-01", "2026-01-02"));
+
+        Assert.Equal(Helper.RANGE_TOO_LONG_MESSAGE, ex.Message);
+    }
+
+    [Fact]
+    public void FilterRange_ShouldRejectEndDateBeforeStartDate()
+    {
+        var ex = Assert.Throws<ArgumentException>(() => Helper.FilterRange(data, "2025-12-30", "2025-01-01"));
+
+        Assert.Equal(Helper.RANGE_ORDER_MESSAGE, ex.Message);
+    }
+
+    [Fact]
     public void Filter_ShouldReturnAllDataForMonth()
     {
         Assert.Equal(29, Helper.Filter(data, "02").Count);

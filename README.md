@@ -28,7 +28,7 @@ https://AZURE_DOMAIN_PREFIX.azurewebsites.net/api/today provides all holidays fo
 
 ### range
 
-https://AZURE_DOMAIN_PREFIX.azurewebsites.net/api/range?startDate=MM-dd&endDate=MM-dd provides all holidays between the start and end dates in the same year
+https://AZURE_DOMAIN_PREFIX.azurewebsites.net/api/range?startDate=MM-dd&endDate=MM-dd provides all holidays between the start and end dates. The start date is in the current year (Central time). If the end date falls earlier in the calendar than the start date, the range wraps into the next year, e.g. `startDate=12-30&endDate=01-01`. Days in a year that has no data file yet come back as empty lists. Ranges can cover at most 366 days
 
 No date portions and no year allowed, just `MM-dd`
 
