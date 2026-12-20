@@ -8,10 +8,13 @@ using System.Web;
 
 namespace Feastival.Feastival
 {
-    public class HttpTriggerFunc(ILogger<HttpTriggerFunc> logger)
+    public class HttpTriggerFunc(ILogger<HttpTriggerFunc> logger, TimeProvider timeProvider)
     {
         private readonly ILogger<HttpTriggerFunc> _logger = logger;
-        private static readonly string DATA_PATH = Path.Combine("data", "2026.json");
+        private readonly TimeProvider _timeProvider = timeProvider;
+        private const int DEFAULT_DATA_YEAR = 2026;
+        private const string ISO_DATE_FORMAT = "yyyy-MM-dd";
+        private static readonly TimeZoneInfo CENTRAL_TIME_ZONE = FindCentralTimeZone();
         private static string NormalizeDateSeparator(string date) => date.Replace('/', '-');
         private const string FilterToday = "TODAY";
         private const string FilterRange = "RANGE";
@@ -29,21 +32,77 @@ namespace Feastival.Feastival
 
         // If running in development use the AzureWebJobsScriptRoot instead of basePath
         // basePath comes from the FunctionContext
-        private static string GetJsonFilePath(string basePath)
+        private static string GetJsonFilePath(string basePath) => GetJsonFilePath(basePath, DEFAULT_DATA_YEAR);
+
+        private static string GetJsonFilePath(string basePath, int year)
         {
             var devBasePath = Environment.GetEnvironmentVariable("AzureWebJobsScriptRoot");
-            return Path.Combine(devBasePath ?? basePath, DATA_PATH);
+            return Path.Combine(devBasePath ?? basePath, "data", $"{year}.json");
         }
 
-        private string GetData(string basePath)
+        // Prefer the IANA id; fall back to the Windows id on hosts without ICU time zone data
+        private static TimeZoneInfo FindCentralTimeZone() =>
+            TimeZoneInfo.TryFindSystemTimeZoneById("America/Chicago", out var timeZone)
+                ? timeZone
+                : TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time");
+
+        private DateTime GetCentralToday() =>
+            TimeZoneInfo.ConvertTime(_timeProvider.GetUtcNow(), CENTRAL_TIME_ZONE).Date;
+
+        private string GetData(string basePath) => GetData(basePath, DEFAULT_DATA_YEAR);
+
+        private string GetData(string basePath, int year)
         {
-            var filePath = GetJsonFilePath(basePath);
+            var filePath = GetJsonFilePath(basePath, year);
             _logger.LogDebug("File path: {FilePath}", filePath);
 
             var jsonString = File.ReadAllText(filePath);
             _logger.LogDebug("JSON: {JsonString}", jsonString);
 
             return jsonString;
+        }
+
+        private static Dictionary<string, List<string>> Deserialize(string jsonString) =>
+            JsonSerializer.Deserialize<Dictionary<string, List<string>>>(jsonString) ?? [];
+
+        // Loads every year file a range touches. The start year's file must exist;
+        // a later year without a file is skipped, so its days come back empty.
+        private Dictionary<string, List<string>> GetRangeData(string basePath, int startYear, int endYear)
+        {
+            var data = Deserialize(GetData(basePath, startYear));
+
+            for (int year = startYear + 1; year <= endYear; year++)
+            {
+                var filePath = GetJsonFilePath(basePath, year);
+                if (!File.Exists(filePath))
+                {
+                    _logger.LogWarning("No food day data for {Year}; those days will be empty", year);
+                    continue;
+                }
+
+                foreach (var (date, names) in Deserialize(GetData(basePath, year)))
+                {
+                    data[date] = names;
+                }
+            }
+
+            return data;
+        }
+
+        private static bool TryParseMonthDay(string monthDay, int year, out DateTime date) =>
+            DateTime.TryParseExact($"{year}-{NormalizeDateSeparator(monthDay)}", ISO_DATE_FORMAT,
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+
+        // An end date earlier in the calendar than the start date wraps into the next year,
+        // e.g. 12-30 through 01-01
+        private static bool TryParseEndDate(string monthDay, DateTime startDate, out DateTime endDate)
+        {
+            if (TryParseMonthDay(monthDay, startDate.Year, out endDate) && endDate >= startDate)
+            {
+                return true;
+            }
+
+            return TryParseMonthDay(monthDay, startDate.Year + 1, out endDate);
         }
 
         private IActionResult BuildResult(string basePath,
@@ -58,18 +117,28 @@ namespace Feastival.Feastival
 
             try
             {
-                string jsonString = GetData(basePath);
-                data = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(jsonString)
-                        ?? [];
-
                 if (timeSpan == FilterRange)
                 {
-                    data = Helper.FilterRange(data, startDate, endDate);
+                    var start = DateTime.ParseExact(startDate, ISO_DATE_FORMAT, CultureInfo.InvariantCulture);
+                    var end = DateTime.ParseExact(endDate, ISO_DATE_FORMAT, CultureInfo.InvariantCulture);
+                    // Validate before reading files so a bad range gets its own message
+                    Helper.ValidateRange(start, end);
+                    data = Helper.FilterRange(GetRangeData(basePath, start.Year, end.Year), startDate, endDate);
                 }
-                else if (timeSpan != FilterYear)
+                else
                 {
-                    data = Helper.Filter(data, startDate);
+                    data = Deserialize(GetData(basePath));
+
+                    if (timeSpan != FilterYear)
+                    {
+                        data = Helper.Filter(data, startDate);
+                    }
                 }
+            }
+            catch (ArgumentException ex)
+            {
+                _logger.LogWarning("Rejected request: {Message}", ex.Message);
+                return new BadRequestObjectResult(ex.Message);
             }
             catch (Exception ex)
             {
@@ -108,13 +177,21 @@ namespace Feastival.Feastival
                 return new BadRequestObjectResult(END_DATE_MESSAGE);
             }
 
-            var startDateParsed = DateTime.ParseExact(NormalizeDateSeparator(startDate), "MM-dd", CultureInfo.InvariantCulture);
-            var endDateParsed = DateTime.ParseExact(NormalizeDateSeparator(endDate), "MM-dd", CultureInfo.InvariantCulture);
+            // The start date is in the current year in Central time, where the site's users are
+            if (!TryParseMonthDay(startDate, GetCentralToday().Year, out var startDateParsed))
+            {
+                return new BadRequestObjectResult(START_DATE_MESSAGE);
+            }
+
+            if (!TryParseEndDate(endDate, startDateParsed, out var endDateParsed))
+            {
+                return new BadRequestObjectResult(END_DATE_MESSAGE);
+            }
 
             return BuildResult(executionContext.FunctionDefinition.PathToAssembly,
                 FilterRange,
-                startDateParsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                endDateParsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                startDateParsed.ToString(ISO_DATE_FORMAT, CultureInfo.InvariantCulture),
+                endDateParsed.ToString(ISO_DATE_FORMAT, CultureInfo.InvariantCulture));
         }
 
         [Function("year")]
