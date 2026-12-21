@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -17,7 +18,8 @@ public class HttpTriggerFuncTest
     private readonly MethodInfo? _getDataMethod;
     private readonly MethodInfo? _buildResultMethod;
     private readonly Mock<FunctionContext> mockContext;
-    private static readonly string basePath = Path.Combine("..", "..", "..");
+    // Feastival/data is copied into the test output folder through the project reference
+    private static readonly string basePath = AppContext.BaseDirectory;
     private static readonly string expectedJson = File.ReadAllText(Path.Combine(basePath, "data", "2026.json"));
 
     public HttpTriggerFuncTest()
@@ -64,7 +66,7 @@ public class HttpTriggerFuncTest
     [Fact]
     public void GetJsonFilePath_ShouldReturnCorrectPathWhenDevelopment()
     {
-        string devPath = Path.Combine("dev", basePath);
+        string devPath = Path.Combine("dev", "root");
         string expectedPath = Path.Combine(devPath, "data", "2026.json");
         Environment.SetEnvironmentVariable("AzureWebJobsScriptRoot", devPath);
 
@@ -83,8 +85,7 @@ public class HttpTriggerFuncTest
     [Fact]
     public void GetDate_ShouldReturnJsonString()
     {
-        string result = (string)_getDataMethod!.Invoke(_httpTriggerFunc,
-            [Path.Combine("..", "..", "..")])!;
+        string result = (string)_getDataMethod!.Invoke(_httpTriggerFunc, [basePath])!;
 
         Assert.Equal(expectedJson, result);
     }
@@ -331,13 +332,17 @@ public class HttpTriggerFuncTest
     [Fact]
     public void RunRange_ShouldReturnEmptyDaysWhenNextYearHasNoData()
     {
-        // There is no 2027.json, so days in 2027 come back empty
-        var data = RunRangeAt(new DateTimeOffset(2026, 12, 30, 18, 0, 0, TimeSpan.Zero), "12-30", "01-02");
+        // The newest data file has no file for the year after it, so those days come back empty
+        int lastYear = Directory.GetFiles(Path.Combine(basePath, "data"), "*.json")
+            .Select(file => int.Parse(Path.GetFileNameWithoutExtension(file), CultureInfo.InvariantCulture))
+            .Max();
+        int nextYear = lastYear + 1;
+        var data = RunRangeAt(new DateTimeOffset(lastYear, 12, 30, 18, 0, 0, TimeSpan.Zero), "12-30", "01-02");
 
-        Assert.Equal(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"], data.Keys);
-        Assert.NotEmpty(data["2026-12-30"]);
-        Assert.Empty(data["2027-01-01"]);
-        Assert.Empty(data["2027-01-02"]);
+        Assert.Equal([$"{lastYear}-12-30", $"{lastYear}-12-31", $"{nextYear}-01-01", $"{nextYear}-01-02"], data.Keys);
+        Assert.NotEmpty(data[$"{lastYear}-12-30"]);
+        Assert.Empty(data[$"{nextYear}-01-01"]);
+        Assert.Empty(data[$"{nextYear}-01-02"]);
     }
 
     [Fact]

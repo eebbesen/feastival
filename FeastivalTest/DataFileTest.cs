@@ -3,11 +3,10 @@ using System.Text.Json;
 
 namespace Feastival.FeastivalTest;
 
-// Checks the production data files in Feastival/data, not the test copies in FeastivalTest/data
+// Checks the production data files, which the project reference copies into the test output folder
 public class DataFileTest
 {
-    private static readonly string dataPath =
-        Path.Combine("..", "..", "..", "..", "Feastival", "data");
+    private static readonly string dataPath = Path.Combine(AppContext.BaseDirectory, "data");
 
     private static Dictionary<string, List<string>> Load(int year)
     {
