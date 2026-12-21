@@ -36,6 +36,17 @@ No date portions and no year allowed, just `MM-dd`
 
 https://AZURE_DOMAIN_PREFIX.azurewebsites.net/api/about provides the version and commit sha
 
+## versioning
+
+The version comes from git tags via [MinVer](https://github.com/adamralph/minver), so there's no version number to edit. To release, tag the commit and push the tag:
+
+```bash
+$ git tag 1.2.0
+$ git push origin 1.2.0
+```
+
+A tagged commit builds as `1.2.0`. Later untagged commits build as `1.2.1-alpha.0.N`, where N is the number of commits since the tag. `/api/about` appends the commit sha. Builds need the tags, so GitHub Actions checkouts use `fetch-depth: 0`. A build without git history reports `0.0.0-alpha.0`.
+
 ## run
 
 Requires .NET 10 SDK and Azure Functions Core Tools.

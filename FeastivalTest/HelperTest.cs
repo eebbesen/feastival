@@ -21,6 +21,24 @@ public class HelperTest
             $"Version '{version}' could not be parsed into parts");
     }
 
+    [Theory]
+    [InlineData("1.1.0+4ef1a12c0a5f7c6d1b2e3f4a5b6c7d8e9f0a1b2c")]
+    [InlineData("1.1.1-alpha.0.3+4ef1a12c0a5f7c6d1b2e3f4a5b6c7d8e9f0a1b2c")]
+    [InlineData("2.0.0-rc.1+4ef1a12c0a5f7c6d1b2e3f4a5b6c7d8e9f0a1b2c")]
+    public void VersionRegex_ShouldAcceptMinVerVersions(string version)
+    {
+        Assert.Matches(TestHelpers.VersionRegex(), version);
+    }
+
+    [Theory]
+    [InlineData("1.1+4ef1a12c0a5f7c6d1b2e3f4a5b6c7d8e9f0a1b2c")]
+    [InlineData("1.1.0")]
+    [InlineData("1.1.0-+4ef1a12c0a5f7c6d1b2e3f4a5b6c7d8e9f0a1b2c")]
+    public void VersionRegex_ShouldRejectMalformedVersions(string version)
+    {
+        Assert.DoesNotMatch(TestHelpers.VersionRegex(), version);
+    }
+
     [Fact]
     public void FilterMultiple_WithEndDateDifferentFromStartDate_ShouldReturnAllData()
     {
