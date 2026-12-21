@@ -125,10 +125,11 @@ az functionapp deployment source config-local-git --name <funcName> --resource-g
 ## days that shift every year
 * National Fruitcake Toss Day (first Saturday in January)
 * National Chili Day (fourth Thursday in February)
-* National Surf and Turf Day (02/29 in leap years, otherwise shifting depending on year; 02/28 used for 2027)
+* National Surf and Turf Day (02/29 in leap years, otherwise shifting depending on year; 02/28 used for 2025 and 2027)
 * National Pancake Day (IHOP) (first Tuesday in March, starting 2026)
 * National Burrito Day (first Thursday in April)
 * National Pizza Party Day (third Friday in May)
+* National Doughnut Day (first Friday in June; also on 11/05)
 * National Hot Dog Day (third Wednesday of July)
 * National Ice Cream Day (third Sunday of July)
 * National French Fry Day (second Friday in July)

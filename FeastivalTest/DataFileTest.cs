@@ -30,6 +30,7 @@ public class DataFileTest
     }
 
     [Theory]
+    [InlineData(2025)]
     [InlineData(2026)]
     [InlineData(2027)]
     public void DataFile_HasEveryDateOfTheYearInOrder(int year)
@@ -94,6 +95,24 @@ public class DataFileTest
             .ToList();
 
         Assert.Equal([expected.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)], dates);
+    }
+
+    [Theory]
+    [InlineData(2025)]
+    [InlineData(2026)]
+    [InlineData(2027)]
+    public void DataFile_JuneDoughnutDayIsFirstFridayOfJune(int year)
+    {
+        // National Doughnut Day is also on Nov 5, so only check June
+        var juneDates = Load(year)
+            .Where(entry => entry.Key.StartsWith($"{year}-06-", StringComparison.Ordinal)
+                && entry.Value.Contains("National Doughnut Day"))
+            .Select(entry => entry.Key)
+            .ToList();
+        string expected = NthWeekday(year, 6, DayOfWeek.Friday, 1)
+            .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        Assert.Equal([expected], juneDates);
     }
 
     [Fact]
