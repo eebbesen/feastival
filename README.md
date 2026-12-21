@@ -110,11 +110,8 @@ then in Azure Portal create application registration credential linked to your G
 ### Azure deployment via az cli
 
 ```bash
-# remote
-az functionapp deployment source config --name <funcName> --resource-group <funcGroup> --repo-url <repoUrl> --branch <branch> --manual-integration
-
-# local
-az functionapp deployment source config-local-git --name <funcName> --resource-group <funcGroup>
+cd Feastival
+func azure functionapp publish <appname>
 ```
 
 ## sources
