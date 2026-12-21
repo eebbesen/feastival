@@ -19,6 +19,8 @@ jobs:
       MIN_BRANCH_COVERAGE: 85
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0 # MinVer needs the git tags to compute the version
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:

@@ -4,7 +4,9 @@ namespace Feastival.FeastivalTest;
 
 internal static partial class TestHelpers
 {
-    [GeneratedRegex(@"^(\d+\.\d+\.\d+)\+([a-f0-9]{40})$")]
+    // MinVer gives a semantic version from the latest git tag, e.g. 1.1.0 on a tagged commit
+    // or 1.1.1-alpha.0.3 three commits later; the SDK appends +<commit sha>
+    [GeneratedRegex(@"^(\d+\.\d+\.\d+)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\+([a-f0-9]{40})$")]
     internal static partial Regex VersionRegex();
 }
 
