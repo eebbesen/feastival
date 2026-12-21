@@ -5,7 +5,8 @@ namespace Feastival.FeastivalTest;
 
 public class HelperTest
 {
-    private static readonly string basePath = Path.Combine("..", "..", "..");
+    // Feastival/data is copied into the test output folder through the project reference
+    private static readonly string basePath = AppContext.BaseDirectory;
     private static readonly string json =
         File.ReadAllText(Path.Combine(basePath, "data", "2025.json"));
     private static readonly Dictionary<string, List<string>> data =
@@ -89,7 +90,7 @@ public class HelperTest
     [Fact]
     public void Filter_ShouldReturnAllDataForMonth()
     {
-        Assert.Equal(29, Helper.Filter(data, "02").Count);
+        Assert.Equal(DateTime.DaysInMonth(2025, 2), Helper.Filter(data, "02").Count);
     }
 
     [Fact]
