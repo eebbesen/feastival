@@ -12,7 +12,6 @@ namespace Feastival.Feastival
     {
         private readonly ILogger<HttpTriggerFunc> _logger = logger;
         private readonly TimeProvider _timeProvider = timeProvider;
-        private const int DEFAULT_DATA_YEAR = 2026;
         private const string ISO_DATE_FORMAT = "yyyy-MM-dd";
         private static readonly TimeZoneInfo CENTRAL_TIME_ZONE = FindCentralTimeZone();
         private static string NormalizeDateSeparator(string date) => date.Replace('/', '-');
@@ -27,13 +26,15 @@ namespace Feastival.Feastival
             + "Partial days are also supported, e.g., ?filter=05-0 for May 1st - 9th.";
         public static readonly string START_DATE_MESSAGE =
             "Please provide a valid startDate in the query string MM-dd or MM/dd, e.g. ?startDate=04-15 or ?startDate=04/15";
+        public static readonly string DATA_ERROR_MESSAGE =
+            "Food day data could not be loaded. Please try again later.";
+        public static string MissingYearMessage(int year) =>
+            $"No food day data is available for {year} yet.";
         public static readonly string END_DATE_MESSAGE =
             "Please provide a valid endDate in the query string MM-dd or MM/dd, e.g. ?endDate=04-15 or ?endDate=04/15";
 
         // If running in development use the AzureWebJobsScriptRoot instead of basePath
         // basePath comes from the FunctionContext
-        private static string GetJsonFilePath(string basePath) => GetJsonFilePath(basePath, DEFAULT_DATA_YEAR);
-
         private static string GetJsonFilePath(string basePath, int year)
         {
             var devBasePath = Environment.GetEnvironmentVariable("AzureWebJobsScriptRoot");
@@ -49,12 +50,15 @@ namespace Feastival.Feastival
         private DateTime GetCentralToday() =>
             TimeZoneInfo.ConvertTime(_timeProvider.GetUtcNow(), CENTRAL_TIME_ZONE).Date;
 
-        private string GetData(string basePath) => GetData(basePath, DEFAULT_DATA_YEAR);
-
         private string GetData(string basePath, int year)
         {
             var filePath = GetJsonFilePath(basePath, year);
             _logger.LogDebug("File path: {FilePath}", filePath);
+
+            if (!File.Exists(filePath))
+            {
+                throw new MissingYearDataException(year);
+            }
 
             var jsonString = File.ReadAllText(filePath);
             _logger.LogDebug("JSON: {JsonString}", jsonString);
@@ -127,7 +131,8 @@ namespace Feastival.Feastival
                 }
                 else
                 {
-                    data = Deserialize(GetData(basePath));
+                    // Today, the year and month-day filters all read the current year's file in Central time
+                    data = Deserialize(GetData(basePath, GetCentralToday().Year));
 
                     if (timeSpan != FilterYear)
                     {
@@ -140,10 +145,16 @@ namespace Feastival.Feastival
                 _logger.LogWarning("Rejected request: {Message}", ex.Message);
                 return new BadRequestObjectResult(ex.Message);
             }
+            catch (MissingYearDataException ex)
+            {
+                _logger.LogWarning("No data file for {Year}", ex.Year);
+                return new BadRequestObjectResult(ex.Message);
+            }
             catch (Exception ex)
             {
-                _logger.LogError(ex, ex.Message);
-                return new BadRequestObjectResult(ex.Message);
+                // Log the details, but don't send exception text (such as file paths) to callers
+                _logger.LogError(ex, "Failed to build {TimeSpan} result", HttpUtility.UrlEncode(timeSpan));
+                return new ObjectResult(DATA_ERROR_MESSAGE) { StatusCode = StatusCodes.Status500InternalServerError };
             }
 
             var result = new OkObjectResult(data);
@@ -157,7 +168,7 @@ namespace Feastival.Feastival
     FunctionContext executionContext)
         {
             return BuildResult(executionContext.FunctionDefinition.PathToAssembly,
-                FilterToday, DateTime.Now.ToString("MM-dd"));
+                FilterToday, GetCentralToday().ToString("MM-dd", CultureInfo.InvariantCulture));
         }
 
         [Function("range")]
@@ -221,5 +232,12 @@ namespace Feastival.Feastival
             _logger.LogInformation("ABOUT request");
             return new OkObjectResult(Helper.GetVersion());
         }
+    }
+
+    // Raised when a year has no data file; its message is safe to show callers
+    internal sealed class MissingYearDataException(int year)
+        : Exception(HttpTriggerFunc.MissingYearMessage(year))
+    {
+        public int Year { get; } = year;
     }
 }
