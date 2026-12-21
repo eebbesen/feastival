@@ -81,6 +81,7 @@ public class DataFileTest
             }
         }
         // Officially only on Feb 29; the last day of February is used in other years
+        cases.Add(2026, "Surf & Turf Day", new DateOnly(2026, 2, 28));
         cases.Add(2027, "Surf & Turf Day", new DateOnly(2027, 2, 28));
         return cases;
     }
