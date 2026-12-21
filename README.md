@@ -24,7 +24,7 @@ https://AZURE_DOMAIN_PREFIX.azurewebsites.net/api/month-day?filter=DATE_PORTION 
 
 ### today
 
-https://AZURE_DOMAIN_PREFIX.azurewebsites.net/api/today provides all holidays for today
+https://AZURE_DOMAIN_PREFIX.azurewebsites.net/api/today provides all holidays for today. "Today" rolls over at midnight Central time (America/Chicago), and `today`, `year` and `month-day` read the data file for the current year in Central time
 
 ### range
 

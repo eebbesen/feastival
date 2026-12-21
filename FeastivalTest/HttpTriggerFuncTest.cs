@@ -27,9 +27,9 @@ public class HttpTriggerFuncTest
         _loggerMock = new Mock<ILogger<HttpTriggerFunc>>();
         _httpTriggerFunc = CreateFunc(new DateTimeOffset(2026, 6, 15, 17, 0, 0, TimeSpan.Zero));
         _getJsonFilePathMethod = typeof(HttpTriggerFunc).GetMethod("GetJsonFilePath",
-                BindingFlags.NonPublic | BindingFlags.Static, [typeof(string)]);
+                BindingFlags.NonPublic | BindingFlags.Static, [typeof(string), typeof(int)]);
         _getDataMethod = typeof(HttpTriggerFunc).GetMethod("GetData",
-                BindingFlags.NonPublic | BindingFlags.Instance, [typeof(string)]);
+                BindingFlags.NonPublic | BindingFlags.Instance, [typeof(string), typeof(int)]);
         _buildResultMethod = typeof(HttpTriggerFunc).GetMethod("BuildResult",
                 BindingFlags.NonPublic | BindingFlags.Instance);
 
@@ -41,6 +41,13 @@ public class HttpTriggerFuncTest
 
     private HttpTriggerFunc CreateFunc(DateTimeOffset utcNow) =>
         new(_loggerMock.Object, new FixedTimeProvider(utcNow));
+
+    private Dictionary<string, List<string>> RunTodayAt(DateTimeOffset utcNow)
+    {
+        var result = (OkObjectResult)CreateFunc(utcNow).RunToday(new Mock<HttpRequest>().Object, mockContext.Object);
+
+        return (Dictionary<string, List<string>>)result.Value!;
+    }
 
     private Dictionary<string, List<string>> RunRangeAt(DateTimeOffset utcNow, string startDate, string endDate)
     {
@@ -58,7 +65,7 @@ public class HttpTriggerFuncTest
     {
         string expectedPath = Path.Combine(basePath, "data", "2026.json");
 
-        string result = (string)_getJsonFilePathMethod!.Invoke(null, [basePath])!;
+        string result = (string)_getJsonFilePathMethod!.Invoke(null, [basePath, 2026])!;
 
         Assert.Equal(expectedPath, result);
     }
@@ -72,7 +79,7 @@ public class HttpTriggerFuncTest
 
         try
         {
-            string result = (string)_getJsonFilePathMethod!.Invoke(null, [basePath])!;
+            string result = (string)_getJsonFilePathMethod!.Invoke(null, [basePath, 2026])!;
 
             Assert.Equal(expectedPath, result);
         }
@@ -85,7 +92,7 @@ public class HttpTriggerFuncTest
     [Fact]
     public void GetDate_ShouldReturnJsonString()
     {
-        string result = (string)_getDataMethod!.Invoke(_httpTriggerFunc, [basePath])!;
+        string result = (string)_getDataMethod!.Invoke(_httpTriggerFunc, [basePath, 2026])!;
 
         Assert.Equal(expectedJson, result);
     }
@@ -111,7 +118,7 @@ public class HttpTriggerFuncTest
             ["badpath", "", "", ""])!;
 
         Assert.IsType<BadRequestObjectResult>(result);
-        Assert.Contains("Could not find a part of the path",
+        Assert.Equal(HttpTriggerFunc.MissingYearMessage(2026),
             ((BadRequestObjectResult)result).Value!.ToString());
     }
 
@@ -408,5 +415,99 @@ public class HttpTriggerFuncTest
             [basePath, "RANGE", "2030-01-01", "2030-01-02"])!;
 
         Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal(HttpTriggerFunc.MissingYearMessage(2030),
+            ((BadRequestObjectResult)result).Value!.ToString());
+    }
+
+    [Theory]
+    // 11:30 PM Central on Dec 20 (UTC-6) is still Dec 20
+    [InlineData("2026-12-21T05:30:00Z", "2026-12-20")]
+    // Midnight Central rolls over to Dec 21
+    [InlineData("2026-12-21T06:00:00Z", "2026-12-21")]
+    // During daylight saving time Central is UTC-5
+    [InlineData("2026-07-04T04:59:00Z", "2026-07-03")]
+    [InlineData("2026-07-04T05:00:00Z", "2026-07-04")]
+    public void RunToday_ShouldRollOverAtMidnightCentralTime(string utcNow, string expectedDate)
+    {
+        var data = RunTodayAt(DateTimeOffset.Parse(utcNow, CultureInfo.InvariantCulture));
+
+        Assert.Equal([expectedDate], data.Keys);
+    }
+
+    [Fact]
+    public void RunToday_ShouldReadLastYearsFileUntilMidnightCentralOnNewYearsEve()
+    {
+        // 3 AM UTC on Jan 1 is 9 PM Dec 31 in Central time
+        var data = RunTodayAt(new DateTimeOffset(2027, 1, 1, 3, 0, 0, TimeSpan.Zero));
+
+        Assert.Equal(["2026-12-31"], data.Keys);
+    }
+
+    [Fact]
+    public void RunToday_ShouldReadNewYearsFileAfterMidnightCentral()
+    {
+        var data = RunTodayAt(new DateTimeOffset(2027, 1, 1, 6, 0, 0, TimeSpan.Zero));
+
+        Assert.Equal(["2027-01-01"], data.Keys);
+    }
+
+    [Theory]
+    [InlineData("2027-01-01T05:59:00Z", 2026)]
+    [InlineData("2027-01-01T06:00:00Z", 2027)]
+    public void RunYear_ShouldReturnCurrentCentralYear(string utcNow, int expectedYear)
+    {
+        var func = CreateFunc(DateTimeOffset.Parse(utcNow, CultureInfo.InvariantCulture));
+
+        var result = (OkObjectResult)func.RunYear(new Mock<HttpRequest>().Object, mockContext.Object);
+        var data = (Dictionary<string, List<string>>)result.Value!;
+
+        Assert.All(data.Keys, key => Assert.StartsWith($"{expectedYear}-", key));
+        Assert.Equal(DateTime.IsLeapYear(expectedYear) ? 366 : 365, data.Count);
+    }
+
+    [Fact]
+    public void RunMonthDay_ShouldUseCurrentCentralYear()
+    {
+        var mockReq = new Mock<HttpRequest>();
+        mockReq.Setup(req => req.Query["filter"]).Returns("01-01");
+
+        var result = (OkObjectResult)CreateFunc(new DateTimeOffset(2027, 1, 1, 6, 0, 0, TimeSpan.Zero))
+            .RunMonthDay(mockReq.Object, mockContext.Object);
+        var data = (Dictionary<string, List<string>>)result.Value!;
+
+        Assert.Equal(["2027-01-01"], data.Keys);
+    }
+
+    [Fact]
+    public void RunToday_ShouldReturnBadRequestWhenCurrentYearHasNoFile()
+    {
+        var result = CreateFunc(new DateTimeOffset(2099, 6, 1, 17, 0, 0, TimeSpan.Zero))
+            .RunToday(new Mock<HttpRequest>().Object, mockContext.Object);
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal(HttpTriggerFunc.MissingYearMessage(2099), badRequest.Value!.ToString());
+        Assert.DoesNotContain(basePath, badRequest.Value!.ToString());
+    }
+
+    [Fact]
+    public void BuildResult_ShouldReturnGenericErrorWithoutDetailsWhenDataIsUnreadable()
+    {
+        var badRoot = Path.Combine(Path.GetTempPath(), $"feastival-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(badRoot, "data"));
+        File.WriteAllText(Path.Combine(badRoot, "data", "2026.json"), "{ not json");
+
+        try
+        {
+            var result = (IActionResult)_buildResultMethod!.Invoke(_httpTriggerFunc,
+                [badRoot, "", "", ""])!;
+
+            var error = Assert.IsType<ObjectResult>(result);
+            Assert.Equal(500, error.StatusCode);
+            Assert.Equal(HttpTriggerFunc.DATA_ERROR_MESSAGE, error.Value);
+        }
+        finally
+        {
+            Directory.Delete(badRoot, true);
+        }
     }
 }
